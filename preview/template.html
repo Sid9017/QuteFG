@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#171a21">
+<title>QuteFG · 角色展馆</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#171a21;--panel:#20232d;--border:#343844;--text:#edf0f4;--muted:#a0a5b3;--select:#e7bb47;font-family:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+body{margin:0} main{max-width:1320px;margin:auto;padding:clamp(20px,4vw,58px) clamp(16px,3.7vw,52px)}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px} h1,h2,p{margin:0} h1{font-size:clamp(27px,3.2vw,43px);font-weight:680} .counts{text-align:right;color:var(--muted);font-size:14px;line-height:1.7}.counts strong{display:block;font-size:17px;color:var(--text)}
+button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid var(--select);outline-offset:3px}button{touch-action:manipulation} [hidden]{display:none!important}
+.rail{display:flex;align-items:center;gap:18px;border-bottom:2px solid var(--border);margin:clamp(20px,3.7vw,42px) 0 18px;color:var(--muted);font-size:14px}.rail strong{padding:10px 0;color:var(--text);border-bottom:3px solid var(--select);font-size:16px}.rail span{margin-left:auto}
+.roster{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(8px,1.6vw,20px)}
+.fighter{display:block;width:100%;min-width:0;background:var(--panel);border:3px solid transparent;padding:5px;border-radius:13px;text-align:left;overflow:hidden}.fighter:hover,.fighter:focus-visible,.fighter[aria-pressed=true]{border-color:#947a34;background:#272b36}.fighter img{width:100%;aspect-ratio:1.38;display:block;object-fit:contain;background:linear-gradient(#2a2e39,#242732)}.fighter span{display:block;padding:10px 8px 12px}.fighter strong,.fighter small{display:block}.fighter strong{font-size:18px;font-weight:650}.fighter small{color:var(--muted);margin-top:4px;font-size:13px}
+.shell{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(225px,1fr);border:1px solid var(--border);background:var(--panel);border-radius:13px;overflow:hidden;margin-top:20px}.stage{height:clamp(330px,52vh,580px);position:relative;background:linear-gradient(#2a2e39,#242732)}#scene{display:block;width:100%;height:100%;touch-action:none;cursor:grab}#scene:active{cursor:grabbing}.stage-note,.reset,.status{position:absolute;font-size:12px;background:#191b22df;border:1px solid #474c5c;border-radius:5px;padding:5px 9px}.stage-note{bottom:12px;left:12px;pointer-events:none}.reset{bottom:12px;right:12px}.status{top:12px;left:12px;border:0}.controls{align-self:center;padding:clamp(16px,2.4vw,30px)}.role,.latin,.tip,.hint{color:var(--muted)}.identity{display:flex;align-items:baseline;gap:8px}.identity h2{font-size:clamp(28px,3.5vw,46px)}.role{font-size:14px}.tip{font-size:14px;line-height:1.65;margin:12px 0 16px}.moves{display:grid;grid-template-columns:1fr 1fr;gap:6px}.move,.transport button{border:1px solid #424857;border-radius:5px;background:#292e39;padding:8px 10px}.move{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:14px}.move[data-action=skill]{grid-column:span 2}.move[aria-pressed=true]{border-color:#9c833c;color:#ffda75}.move kbd{font:12px/1.3 Inter,system-ui;color:var(--muted)}.transport{display:flex;align-items:center;gap:10px;margin-top:10px}.transport button{font-size:12px}.transport input{flex:1;min-width:0;accent-color:var(--select)}.hint{padding-top:16px;font-size:13px}.shell:not([hidden])~.hint{display:none}#error{padding:14px;color:#ffce91}
+@media(max-width:650px){main{padding:16px 12px}.counts,.rail{font-size:12px}.roster{grid-template-columns:repeat(2,minmax(0,1fr))}.fighter strong{font-size:16px}.fighter span{padding:6px}.fighter small{font-size:12px}.shell{grid-template-columns:1fr}.stage{height:350px}.controls{padding:16px}.tip{margin:4px 0 10px}.moves{grid-template-columns:repeat(3,1fr)}.move[data-action=skill]{grid-column:span 2}.rail{margin-top:12px}}
+</style></head>
+<body><main>
+<header><h1>角色展馆</h1><div class="counts"><strong>4 个模型</strong>QuteFG</div></header>
+<div class="rail"><strong>全部角色</strong><span>选择模型查看动作</span></div>
+<nav class="roster" id="roster" aria-label="选择角色"></nav>
+<p id="error" hidden></p>
+<div class="shell" id="detail" hidden>
+<section class="stage" aria-label="三维练习台"><canvas id="scene" tabindex="0" aria-label="拖动旋转模型，方向键移动"></canvas>
+<span class="status" id="status">待机</span><span class="stage-note">拖动旋转 · 滚轮缩放</span>
+<button type="button" class="reset" id="lineup" style="top:12px;bottom:auto">四人同台</button><button type="button" class="reset" id="reset">视角归位</button></section>
+<section class="controls" aria-label="角色动作"><span class="role" id="role"></span><div class="identity"><h2 id="name"></h2><span id="latin" class="latin"></span></div><p id="tip" class="tip"></p>
+<div class="moves" id="moves"></div><div class="transport"><button id="pause" type="button" aria-pressed="false">暂停</button><input id="phase" type="range" min="0" max="1000" value="0" aria-label="动作进度，可拖动定格"></div></section></div>
+<p class="hint">数字 1–4 选人　·　方向键移动　·　空格跳跃　·　J 普攻　·　K 技能</p>
+</main><script>/*BUNDLE*/</script></body></html>
