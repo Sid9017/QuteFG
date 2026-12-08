@@ -1,3 +1,4 @@
+import {duration, jumpHeight, isAirKick} from './arena-timing.js';
 import { Quaternion, Vector3 } from 'three';
 
 const TAU = Math.PI * 2;
@@ -278,9 +279,28 @@ function beastPose(model, id) {
 
 export function createCombatPose(model, id) {
   const sample = id === 'link' || id === 'luffy' ? heroPose(model,id) : beastPose(model,id);
-  return function pose(action, t) {
+  const motion=model.root.getObjectByName(({link:'Link_Motion',luffy:'Luffy_Motion',pikachu:'PikaMotion',bowser:'BowserMotion'})[id]);
+  const human=id==='link'||id==='luffy';
+  const rear=model.root.getObjectByName(human?model.root.name+'_Left_hip':id==='pikachu'?'PikaFootR':'BowserFootR');
+  const kicking=model.root.getObjectByName(human?model.root.name+'_Right_hip':id==='pikachu'?'PikaFootL':'BowserFootL');
+  return function pose(action, t, lift) {
     const phase = clamp(t);
-    if (action === 'jump') model.pose('jump', phase);
-    else sample(action, phase);
+    if (action === 'jump') {
+      model.pose('jump', phase);
+      motion.position.y=lift??jumpHeight(id,phase*duration.jump);
+    } else {
+      if(isAirKick(action)){
+        const heavy=action==='airHeavy';
+        // Light flicks out early; heavy chambers longer, then drives the heel downward.
+        const contact=heavy?.46:.28;
+        const local=phase<contact?.45*phase/contact:.45+.55*(phase-contact)/(1-contact);
+        sample('kick',local);
+        const extension=beat(local,.27,.45,.52,.83);
+        if(human){rear.rotation.x-=.58;kicking.rotation.x+=(heavy?.58:.20)*extension;}
+        else {rear.position.y+=.14;kicking.rotation.x+=(heavy?.48:.14)*extension;}
+        motion.rotation.x+=(heavy?.18:.06)*extension;
+      } else sample(action, phase);
+      motion.position.y+=lift??0;
+    }
   };
 }

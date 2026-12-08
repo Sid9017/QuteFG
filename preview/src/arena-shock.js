@@ -3,7 +3,9 @@ import {Vector3} from 'three';
 // Attach the transient X-ray drawing to the same joints used by the 3D hurt pose.
 export function drawShockSkeleton(ctx,root,camera){
   const {width,height}=ctx.canvas;
-  const unit=height*camera.zoom/(camera.top-camera.bottom);
+  // Use actual projected length at the victim, not an orthographic frustum height.
+  const centre=root.getWorldPosition(new Vector3());
+  const unit=height*.5*Math.abs(centre.clone().add(new Vector3(0,1,0)).project(camera).y-centre.project(camera).y);
   function point(joint,x=0,y=0,z=0){
     const node=root.getObjectByName('Bowser'+joint);
     const v=node.localToWorld(new Vector3(x,y,z)).project(camera);

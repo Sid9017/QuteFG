@@ -1,4 +1,5 @@
-export const wall = 3.1;
+import {wall} from './arena-layout.js';
+export {wall};
 const clearance = .065;
 const clamp01 = value => Math.max(0, Math.min(1,value));
 
@@ -64,7 +65,7 @@ export function capsuleContact(a,b) {
 }
 
 const activeFrames = {
-  light:[9,13], heavy:[15,23], kick:[13,18],
+  light:[9,13], heavy:[15,23], kick:[13,18], airLight:[4,8], airHeavy:[10,16],
   luffy:[22,32], pikachu:[23,38], bowser:[25,34],
 };
 export function resolveStrike(a,b,attacking,defending) {

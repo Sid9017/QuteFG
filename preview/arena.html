@@ -1,3 +1,172 @@
-<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121220"><title>QuteFG · 擂台</title><style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#121220}body{display:grid;place-items:center}main{width:min(100vw,177.7778vh);aspect-ratio:16/9;position:relative;outline:none}canvas{display:block;width:100%;height:100%;position:absolute;inset:0;}p{color:white;font-family:system-ui;padding:2rem}
-</style></head><body><main tabindex="0" aria-label="QuteFG 街机擂台，自动演示或用手柄和键盘接管"><canvas id="scene"></canvas><canvas id="electric" aria-hidden="true" style="pointer-events:none"></canvas></main><script>/*BUNDLE*/</script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#181622">
+  <title>QuteFG · 擂台</title>
+  <style>
+    * { box-sizing: border-box }
+    :root {
+      --rim: #c6b9e45c;
+      --ink: #f8f4ff;
+      --key: clamp(44px, 6.4vmin, 54px);
+      --step: calc(var(--key) * .76);
+      --gutter: clamp(8px, 2vmin, 22px);
+      font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: #181622;
+    }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden }
+    body {
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      background: radial-gradient(ellipse at 50% 40%, #363044, #181622 72%);
+    }
+    .screen {
+      display: grid;
+      place-items: center;
+      container-type: size;
+      /* Let the grips sit over the front edge of the rooftop. */
+      margin-bottom: max(-4vh, -30px);
+    }
+    main { position: relative; width: min(100cqw, 177.7778cqh); aspect-ratio: 16 / 9 }
+    canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100% }
+    #electric { pointer-events: none }
+    body > p { align-self: center; padding: 2rem }
+
+    #arena-controls {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      padding: 0 max(var(--gutter), env(safe-area-inset-right)) max(var(--gutter), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+      position: relative;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .grip {
+      display: grid;
+      justify-items: center;
+      align-items: center;
+      gap: 6px;
+      padding: 8px;
+      border: 1px solid var(--rim);
+      border-radius: 14px 24px 22px 30px;
+      background: linear-gradient(135deg, #8b72ad55, #54436666 65%, #947aa04d);
+      box-shadow: inset 0 1px #fff2, inset 0 -3px #21172b59;
+    }
+    .grip-right { border-radius: 24px 14px 30px 22px }
+    button[data-action] {
+      appearance: none;
+      -webkit-appearance: none;
+      pointer-events: auto;
+      touch-action: none;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 1px;
+      margin: 0;
+      padding: 0;
+      border: 1px solid #cbbdd873;
+      background: linear-gradient(#464051, #292430);
+      color: var(--ink);
+      box-shadow: inset 0 1px #fff3, 0 2px 0 #17131eee;
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 11px;
+      line-height: 1.15;
+    }
+    button[data-action]:focus-visible { outline: 3px solid white; outline-offset: 2px; z-index: 2 }
+    button[data-action][aria-pressed="true"] {
+      color: #241b2c;
+      background: var(--accent, #ece1fd);
+      border-color: white;
+      box-shadow: inset 0 2px 3px #34273a55;
+      transform: translateY(2px);
+    }
+    .legend { font: 800 16px/1 ui-rounded, system-ui, sans-serif; color: var(--accent, #ece1fd) }
+    [aria-pressed="true"] > .legend { color: inherit }
+    button.shoulder {
+      min-height: 44px;
+      width: 86px;
+      grid-auto-flow: column;
+      align-items: center;
+      column-gap: 5px;
+      border-radius: 12px 12px 6px 6px;
+    }
+    .shoulder .legend { font-size: 13px }
+    .air-keys { display: flex; gap: 4px; grid-column: 1 / -1; margin: 0; padding: 0; border: 0 }
+    .air-keys legend { margin: auto; padding: 0 0 3px; font-size: 11px; color: #eee6fa }
+    .air-keys button { min-width: 54px; min-height: 44px; border-radius: 7px }
+    .air-keys .legend { font-size: 12px }
+    .rocker { display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: #211b2a9c }
+    .rocker button { width: var(--key); height: var(--key); border-radius: 10px 3px 3px 10px }
+    .rocker [data-action="right"] { border-radius: 3px 10px 10px 3px }
+    .diamond {
+      position: relative;
+      width: calc(var(--key) + var(--step) * 2);
+      height: calc(var(--key) + var(--step) * 2);
+    }
+    .diamond button { position: absolute; width: var(--key); height: var(--key); border-radius: 50% }
+    [data-action="jump"] { --accent: #bcd8fc; left: var(--step); top: 0 }
+    [data-action="guard"] { --accent: #a6e1c3; left: 0; top: var(--step) }
+    [data-action="heavy"] { --accent: #ffda93; left: var(--step); bottom: 0 }
+    [data-action="light"] { --accent: #ffb0af; right: 0; top: var(--step) }
+    @media (orientation: landscape) and (min-width: 460px) and (aspect-ratio < 2/1) {
+      .grip { grid-auto-flow: column; grid-template-columns: auto auto; column-gap: 9px }
+      .grip-left .rocker { grid-column: 1; grid-row: 1 }
+      .grip-left .shoulder { grid-row: 1; grid-column: 2 }
+      .grip-right .shoulder { align-self: start }
+      .air-keys { grid-row: 2; justify-self: stretch }
+      .air-keys button { flex: 1; grid-auto-flow: column; align-items: center; gap: 4px }
+    }
+    @media (min-aspect-ratio: 2/1) {
+      body { grid-template-rows: minmax(0, 1fr) }
+      .screen, #arena-controls { grid-area: 1 / 1 }
+      .screen { margin: 0 max(calc(var(--key) * 2.52 + 24px + var(--gutter)), 146px) }
+      #arena-controls { align-self: end }
+    }
+    @media (orientation: portrait) {
+      .screen { margin-bottom: 0 }
+      #arena-controls { padding-bottom: max(5dvh, env(safe-area-inset-bottom)) }
+    }
+  </style>
+</head>
+<body>
+  <div class="screen">
+    <main tabindex="0" aria-label="QuteFG 街机擂台，按任意操作键接管左侧选手">
+      <canvas id="scene"></canvas>
+      <canvas id="electric" aria-hidden="true"></canvas>
+    </main>
+  </div>
+  <div id="arena-controls" role="group" aria-label="左侧选手 R36S 手柄">
+    <div class="grip grip-left">
+      <button type="button" class="shoulder" data-action="kick" aria-pressed="false"><b class="legend">L1</b> 踢击</button>
+      <div class="rocker" role="group" aria-label="水平移动">
+        <button type="button" data-action="left" aria-pressed="false"><b class="legend" aria-hidden="true">◀</b> 左移</button>
+        <button type="button" data-action="right" aria-pressed="false"><b class="legend" aria-hidden="true">▶</b> 右移</button>
+      </div>
+      <fieldset class="air-keys">
+        <legend>空中踢：X 起跳后按 A / B</legend>
+        <button type="button" data-action="jump light" aria-pressed="false"><b class="legend">X+A</b> 轻踢</button>
+        <button type="button" data-action="jump heavy" aria-pressed="false"><b class="legend">X+B</b> 重踢</button>
+      </fieldset>
+    </div>
+    <div class="grip grip-right">
+      <button type="button" class="shoulder" data-action="skill" aria-pressed="false"><b class="legend">R1</b> 特殊技</button>
+      <div class="diamond">
+        <button type="button" data-action="jump" aria-pressed="false"><b class="legend">X</b> 跳跃</button>
+        <button type="button" data-action="guard" aria-pressed="false" aria-label="Y 按住防御"><b class="legend">Y</b><small>按住防御</small></button>
+        <button type="button" data-action="light" aria-pressed="false"><b class="legend">A</b> 轻击</button>
+        <button type="button" data-action="heavy" aria-pressed="false"><b class="legend">B</b> 重击</button>
+      </div>
+    </div>
+  </div>
+  <script>/*BUNDLE*/</script>
+</body>
+</html>

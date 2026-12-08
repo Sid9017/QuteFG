@@ -6,16 +6,18 @@ import {bindRegions} from './arena-regions.js';
 // Only the two participating rigs are built on demand. Tick and renderer use the same poses.
 export function createRegionSampler() {
   const rigs = new Map();
-  return (fighter, action, phase) => {
+  return (fighter, action, phase, lift) => {
     if (!rigs.has(fighter.id)) {
       const model = cast.find(entry => entry.id === fighter.id).build();
       rigs.set(fighter.id, {model, pose:createCombatPose(model, fighter.id),
         read:bindRegions(model,fighter.id), frames:new Map()});
     }
     const rig = rigs.get(fighter.id);
-    const key = `${action}/${phase}/${fighter.dir}`;
+    const key = `${action}/${phase}/${fighter.dir}/${lift??'pose'}`;
     if (!rig.frames.has(key)) {
-      rig.pose(action,phase);
+      // Air attack and flight clocks are independent; keep the pose cache bounded.
+      if(rig.frames.size>=512)rig.frames.delete(rig.frames.keys().next().value);
+      rig.pose(action,phase,lift);
       rig.model.root.updateMatrixWorld(true);
       rig.frames.set(key,rig.read(action,phase,fighter.dir));
     }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {cast} from './cast.js';
 import {buildStage} from './arena-stage.js';
+import {createArenaCamera,positionArenaCamera} from './arena-camera.js';
 import {createCombatPose} from './arena-poses.js';
 import {createFight, poseFrame} from './arena-fight.js';
 import {createInput} from './arena-input.js';
@@ -15,11 +16,7 @@ function start() {
   renderer.shadowMap.type=THREE.PCFShadowMap;
   const scene=new THREE.Scene();
   buildStage(scene);
-  const camera=new THREE.OrthographicCamera(-4.09,4.09,2.30,-2.30,.1,80);
-  camera.zoom=.75;
-  camera.position.set(0,3.05,10);
-  camera.lookAt(0,1.72,0);
-  camera.updateProjectionMatrix();
+  const camera=createArenaCamera();
   const silhouette=new THREE.MeshBasicMaterial({color:0x302037});
   const actors=Object.fromEntries(cast.map(({id,build})=>{
     const model=build(), wrapper=new THREE.Group(), meshes=[];
@@ -36,6 +33,7 @@ function start() {
   function resize() {
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
     renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+    camera.aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight);camera.updateProjectionMatrix();
     overlay.width=canvas.width; overlay.height=canvas.height;
   }
   new ResizeObserver(resize).observe(canvas);resize();
@@ -46,9 +44,10 @@ function start() {
   }
   let previous=performance.now(),debt=0,shocked=null;
   function render(now){
-    debt+=Math.min((now-previous)/1000,.1);previous=now;
+    const delta=Math.min((now-previous)/1000,.1);previous=now;debt+=delta;
     while(debt>=1/60){fight.tick(input());debt-=1/60;}
     const state=fight.state,fx=electricFrame(state),victim=fx.victim?.id;
+    positionArenaCamera(camera,state.players[0].x,state.players[1].x);
     if(shocked!==victim){
       if(shocked)for(const [mesh,original] of actors[shocked].meshes)mesh.material=original;
       if(victim)for(const [mesh] of actors[victim].meshes)mesh.material=silhouette;
@@ -64,7 +63,8 @@ function start() {
     ctx.clearRect(0,0,overlay.width,overlay.height);
     if(victim)drawShockSkeleton(ctx,actors[victim].root,camera);
     Object.assign(canvas.dataset,{mode:state.manual?'manual':'demo',pair:String(state.pair),
-      actions:state.players.map(f=>f.action).join(','),positions:state.players.map(f=>f.x.toFixed(2)).join(','),
+      cameraX:camera.position.x.toFixed(3),actions:state.players.map(f=>f.action).join(','),positions:state.players.map(f=>f.x.toFixed(2)).join(','),
+      lift:state.players.map(f=>poseFrame(f)[2].toFixed(2)).join(','),
       contact:state.effect?(state.effect.blocked?'block':'hit'):'',electric:victim?'xray':fx.phase});
     requestAnimationFrame(render);
   }

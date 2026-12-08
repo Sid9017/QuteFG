@@ -228,7 +228,8 @@ export function bindRegions(model, id) {
   return function sample(action, t, dir = 1) {
     const side = cosYaw * dir;
     const sampleShape = shape => sampleCapsule(shape, side);
-    const hit = (regions.hit[action] ?? []).map(sampleShape);
+    const limbAction=action==='airHeavy'||action==='airLight'?'kick':action;
+    const hit = (regions.hit[limbAction] ?? []).map(sampleShape);
     if (action === 'skill') {
       for (const effect of regions.effects) {
         if (effect.node.scale.x <= .001) continue;
