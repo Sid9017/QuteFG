@@ -73,7 +73,7 @@ pub(super) struct Surface {
     _indices: Vec<u16>,
 }
 impl Surface {
-    fn upload(
+    pub(super) fn upload(
         mut positions: Vec<P>,
         mut normals: Vec<P>,
         mut colors: Vec<[u8; 4]>,
@@ -86,8 +86,12 @@ impl Surface {
         raw.vertexCount = positions.len() as i32;
         raw.triangleCount = (indices.len() / 3) as i32;
         raw.vertices = positions.as_mut_ptr().cast();
-        raw.normals = normals.as_mut_ptr().cast();
-        raw.colors = colors.as_mut_ptr().cast();
+        if !normals.is_empty() {
+            raw.normals = normals.as_mut_ptr().cast();
+        }
+        if !colors.is_empty() {
+            raw.colors = colors.as_mut_ptr().cast();
+        }
         raw.indices = indices.as_mut_ptr();
         unsafe { rl::UploadMesh(&mut raw, dynamic) };
         let result = Self {
@@ -112,9 +116,14 @@ impl Surface {
         let mut normals = Vec::with_capacity(n);
         let (mut p, mut c) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for _ in 0..n {
-            p.push([r.fixed(512.)?, r.fixed(512.)?, r.fixed(512.)?]);
-            normals.push(r.take::<3>()?.map(|v| v as i8 as f32 / 127.));
-            c.push(r.take()?);
+            let pos = [r.fixed(512.)?, r.fixed(512.)?, r.fixed(512.)?];
+            let normal = r.take::<3>()?.map(|v| v as i8 as f32 / 127.);
+            // Static stage: repurpose the normal attribute for the shade endpoint;
+            // the color attribute carries the sunlit endpoint and receiver flag.
+            let (sun, shade) = super::lighting::stage_light(pos, normal, r.take()?);
+            p.push(pos);
+            normals.push(shade);
+            c.push(sun);
         }
         let i = r.indices(count, n)?;
         r.done()?;
@@ -158,6 +167,62 @@ struct Vertex {
     b: u8,
     w: f32,
 }
+// Per-tick positions are expanded once from the tiny shipped rig, not stored in the
+// package. 360 keys × 6 bytes/vertex: ~14.3 MiB total for both actors on the GPU.
+// The shared color and index buffers never change. No per-frame skinning or uploads.
+struct PoseVbo(u32);
+impl PoseVbo {
+    fn new(
+        vertices: &[Vertex],
+        palette: &[M],
+        clips: &[Vec<u16>],
+        joints: usize,
+    ) -> Result<Self, String> {
+        let keys = clips.iter().map(|c| c.len() / joints).sum::<usize>();
+        let mut packed = Vec::<[i16; 3]>::with_capacity(keys * vertices.len());
+        for clip in clips {
+            for frame in clip.chunks_exact(joints) {
+                for v in vertices {
+                    let mut p = point(&palette[frame[v.a as usize] as usize], v.p);
+                    if v.w > 0. {
+                        let b = point(&palette[frame[v.b as usize] as usize], v.p);
+                        for k in 0..3 {
+                            p[k] += (b[k] - p[k]) * v.w;
+                        }
+                    }
+                    packed.push(p.map(|x| (x * 1024.).round() as i16));
+                }
+            }
+        }
+        let size = std::mem::size_of_val(packed.as_slice()) as i32;
+        let id = unsafe { rl::rlLoadVertexBuffer(packed.as_ptr().cast(), size, false) };
+        if id == 0 {
+            return Err("could not allocate resident poses".into());
+        }
+        Ok(Self(id))
+    }
+    fn select(&self, surface: &Surface, frame: usize) {
+        unsafe {
+            rl::rlEnableVertexArray(surface.raw.vaoId);
+            rl::rlEnableVertexBuffer(self.0);
+            rl::rlSetVertexAttribute(
+                0,
+                3,
+                0x1402, /* GL_SHORT */
+                false,
+                0,
+                (frame * surface.raw.vertexCount as usize * 6) as i32,
+            );
+            rl::rlDisableVertexArray();
+            rl::rlDisableVertexBuffer();
+        }
+    }
+}
+impl Drop for PoseVbo {
+    fn drop(&mut self) {
+        unsafe { rl::rlUnloadVertexBuffer(self.0) }
+    }
+}
 pub(super) struct Actor {
     pub surface: Surface,
     vertices: Vec<Vertex>,
@@ -165,10 +230,12 @@ pub(super) struct Actor {
     clips: Vec<Vec<u16>>,
     sockets: Vec<u8>,
     pose: Vec<M>,
+    cooked: Option<PoseVbo>,
+    pub(super) frame_index: usize,
     last: Option<(usize, u32)>,
 }
 impl Actor {
-    pub(super) fn load(bytes: &[u8]) -> Result<Self, String> {
+    pub(super) fn load(bytes: &[u8], fast_facing: Option<f32>) -> Result<Self, String> {
         let mut r = Reader(bytes);
         if &r.take::<4>()? != b"QFM2" {
             return Err("invalid fighter format".into());
@@ -221,9 +288,47 @@ impl Actor {
             clips.push(ids);
         }
         r.done()?;
-        let surface = Surface::upload(vec![[0.; 3]; n], vec![[0.; 3]; n], colors, indices, true)?;
+        let mut cooked = None;
+        let surface = if let Some(facing) = fast_facing {
+            // Bake the canonical idle light into the color attribute once. The
+            // position cache still contains every original pose from exact rig matrices.
+            let (sin, cos) = (1.3 * facing).sin_cos();
+            let mut p = Vec::with_capacity(n);
+            for (v, c) in vertices.iter().zip(&mut colors) {
+                let a = &palette[clips[0][v.a as usize] as usize];
+                let b = &palette[clips[0][v.b as usize] as usize];
+                let rest = |xyz: P, translate: bool| -> P {
+                    std::array::from_fn(|k| {
+                        let row = k * 4;
+                        let term = |m: &M| {
+                            m[row] * xyz[0]
+                                + m[row + 1] * xyz[1]
+                                + m[row + 2] * xyz[2]
+                                + if translate { m[row + 3] } else { 0. }
+                        };
+                        let x = term(a);
+                        x + (term(b) - x) * v.w
+                    })
+                };
+                let rotate = |[x, y, z]: P| [cos * x + sin * z, y, cos * z - sin * x];
+                let pos = rotate(rest(v.p, true)).map(|k| k * crate::game::FIGHTER_SCALE);
+                *c = super::lighting::stage_light(pos, rotate(rest(v.n, false)), *c).0;
+                p.push(v.p);
+            }
+            let surface = Surface::upload(p, Vec::new(), colors, indices, false)?;
+            if surface.raw.vaoId == 0 {
+                return Err("fast renderer needs vertex array objects".into());
+            }
+            cooked = Some(PoseVbo::new(&vertices, &palette, &clips, bones)?);
+            vertices = Vec::new();
+            surface
+        } else {
+            Surface::upload(vec![[0.; 3]; n], vec![[0.; 3]; n], colors, indices, true)?
+        };
         Ok(Self {
             surface,
+            cooked,
+            frame_index: 0,
             vertices,
             palette,
             clips,
@@ -232,16 +337,31 @@ impl Actor {
             last: None,
         })
     }
-    pub(super) fn sample(&mut self, clip: usize, phase: f32) {
-        let key = (clip, phase.to_bits());
-        if self.last == Some(key) {
-            return;
-        }
-        self.last = Some(key);
+    pub(super) fn sample(&mut self, clip: usize, phase: f32) -> bool {
         let track = &self.clips[clip];
         let joints = self.pose.len();
         let last = track.len() / joints - 1;
-        let at = phase.clamp(0., 1.) * (last as f32);
+        let at = phase.clamp(0., 1.) * last as f32;
+        let key = (clip, at.to_bits());
+        if self.last == Some(key) {
+            return false;
+        }
+        self.last = Some(key);
+        if let Some(cooked) = &self.cooked {
+            // The fixed 60 Hz game's phases land on the original bake's integer keys.
+            let k = at.round() as usize;
+            self.frame_index = self.clips[..clip]
+                .iter()
+                .map(|c| c.len() / joints)
+                .sum::<usize>()
+                + k;
+            cooked.select(&self.surface, self.frame_index);
+            // The shock overlay still needs actual named joint transforms.
+            for (j, m) in self.pose.iter_mut().enumerate() {
+                *m = self.palette[track[k * joints + j] as usize];
+            }
+            return true;
+        }
         let a = at as usize;
         let b = (a + 1).min(last);
         let t = at - a as f32;
@@ -280,6 +400,7 @@ impl Actor {
             }
         }
         self.surface.update();
+        true
     }
     pub(super) fn socket(&self, id: usize, p: P, world: &M) -> P {
         point(world, point(&self.pose[self.sockets[id] as usize], p))

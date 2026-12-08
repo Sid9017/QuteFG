@@ -7,12 +7,26 @@ use std::path::PathBuf;
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let Some(option) = args.next() else {
-        return platform::play(None);
+        return platform::play(None, None);
     };
     match option.to_str() {
         Some("--smoke") if args.next().is_none() => {
             platform::smoke();
             Ok(())
+        }
+        Some("--benchmark" | "--screen-benchmark") => {
+            let n = match args.next() {
+                Some(v) => v
+                    .to_str()
+                    .and_then(|x| x.parse::<u32>().ok())
+                    .filter(|x| (1..=3600).contains(x))
+                    .ok_or("benchmark length must be 1..3600")?,
+                None => 240,
+            };
+            if args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            if option=="--screen-benchmark" { platform::play(None,Some(n)) } else {platform::benchmark(n)}
         }
         Some("--capture") => {
             let path = PathBuf::from(args.next().ok_or("--capture needs a PNG output path")?);
@@ -27,9 +41,11 @@ fn run() -> Result<(), String> {
             if args.next().is_some() {
                 return Err("too many arguments".into());
             }
-            platform::play(Some((path, ticks)))
+            platform::play(Some((path, ticks)),None)
         }
-        _ => Err("usage: qutefg [--smoke | --capture FILE.png [TICK]]".into()),
+        _ => {
+            Err("usage: qutefg [--smoke | --benchmark [FRAMES] | --screen-benchmark [FRAMES] | --capture FILE.png [TICK]]".into())
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 #[cfg(all(feature = "gizlet-os", target_os = "linux"))]
 mod headless;
 
+mod aa;
 use std::{
     ffi::CString,
     path::{Path, PathBuf},
@@ -145,19 +146,7 @@ impl Canvas {
         Ok(())
     }
 
-    fn render(&self, renderer: &mut Renderer, duel: &Duel) {
-        renderer.prepare(duel); // shadow prepass, before changing the active framebuffer
-        unsafe {
-            rl::BeginTextureMode(self.0);
-        }
-        renderer.draw(duel);
-        unsafe {
-            rl::EndTextureMode();
-        }
-    }
-
-    // At 640x480 this sole GL_LINEAR lookup samples four distinct scene pixels
-    // at equal weights. Unlike window MSAA this also works with an offscreen FBO.
+    // Present one resolved texture, fitting the playfield inside the panel.
     fn present(&self, w: i32, h: i32) {
         let s = (w as f32 / W as f32).min(h as f32 / H as f32);
         let (dw, dh) = (W as f32 * s, H as f32 * s);
@@ -196,9 +185,76 @@ impl Canvas {
     }
 }
 
+struct Playfield {
+    image: Canvas,
+    coverage: Option<aa::Msaa>,
+}
+impl Playfield {
+    fn new() -> Result<Self, String> {
+        let native = std::env::var("QUTEFG_AA").as_deref() == Ok("native");
+        let (rw, rh) = if cfg!(feature = "gizlet-os") {
+            match std::env::var("QUTEFG_RES").as_deref() {
+                Ok("576") => (576, 324),
+                Ok("512") => (512, 288),
+                Ok("448") => (448, 252),
+                _ => (W, H),
+            }
+        } else {
+            (W, H)
+        };
+        let coverage = if native { None } else { aa::Msaa::new(rw, rh) };
+        let (w, h) = if coverage.is_some() || native {
+            (rw, rh)
+        } else {
+            (800, 450)
+        };
+        let image = Canvas::new(w, h)?;
+        eprintln!(
+            "qutefg: graphics={} playfield={}x{} AA={}",
+            aa::driver(),
+            w,
+            h,
+            coverage.as_ref().map_or_else(
+                || if native {
+                    "native (diagnostic override)"
+                } else {
+                    "1.25x supersampling (MSAA unavailable)"
+                }
+                .to_owned(),
+                |ms| format!("{}x coverage MSAA", ms.samples)
+            )
+        );
+        Ok(Self { image, coverage })
+    }
+    fn render(&self, renderer: &mut Renderer, duel: &Duel) {
+        renderer.prepare(duel);
+        self.draw_scene(renderer, duel);
+        self.resolve();
+    }
+    fn draw_scene(&self, renderer: &mut Renderer, duel: &Duel) {
+        let dest = self.image.0;
+        let target = self.coverage.as_ref().map_or(dest, |ms| ms.target(dest));
+        unsafe {
+            rl::BeginTextureMode(target);
+        }
+        renderer.draw(duel, dest.texture.width, dest.texture.height);
+        unsafe {
+            rl::EndTextureMode();
+        }
+    }
+    fn resolve(&self) {
+        if let Some(ms) = &self.coverage {
+            ms.resolve(self.image.0);
+        }
+    }
+    fn present(&self, w: i32, h: i32) {
+        self.image.present(w, h)
+    }
+}
+
 fn capture_frame(path: &Path, ticks: u32, show: bool) -> Result<(), String> {
     let mut renderer = Renderer::new()?;
-    let scene = Canvas::new(W * 2, H * 2)?;
+    let scene = Playfield::new()?;
     let panel = Canvas::new(W, PANEL_H)?;
     let mut duel = Duel::new();
     let mut controls = Controls::default();
@@ -269,7 +325,89 @@ fn save_pose(path: &Path, ticks: u32, duel: &Duel) -> Result<(), String> {
     .map_err(|e| format!("could not save capture pose: {e}"))
 }
 
-pub fn play(capture: Option<(PathBuf, u32)>) -> Result<(), String> {
+// Only benchmark mode synchronizes the GPU. These numbers measure an animated
+// scene, combat logic, color resolve and presentation draw, not KMS page flips.
+fn benchmark_frames(frames: u32) -> Result<(), String> {
+    let canvas = Playfield::new()?;
+    let panel = Canvas::new(W, PANEL_H)?;
+    let mut renderer = Renderer::new()?;
+    let mut duel = Duel::new();
+    let mut controls = Controls::default();
+    let mut times = Vec::with_capacity(frames as usize);
+    let separate = std::env::var_os("QUTEFG_PROFILE").is_some();
+    let mut stages = [0.0; 5];
+    for i in 0..frames + 30 {
+        let start = Instant::now();
+        let mut clock = start;
+        let mut mark = |pass: usize| {
+            if separate {
+                aa::finish();
+                let now = Instant::now();
+                if i >= 30 {
+                    stages[pass] += now.duration_since(clock).as_secs_f64() * 1000.;
+                }
+                clock = now;
+            }
+        };
+        demo_tick(&mut duel, &mut controls, i);
+        mark(0);
+        renderer.prepare(&duel);
+        mark(1);
+        canvas.draw_scene(&mut renderer, &duel);
+        mark(2);
+        canvas.resolve();
+        mark(3);
+        unsafe {
+            rl::BeginTextureMode(panel.0);
+        }
+        canvas.present(W, PANEL_H);
+        unsafe {
+            rl::EndTextureMode();
+        }
+        if separate {
+            mark(4)
+        } else {
+            aa::finish()
+        }
+        if i >= 30 {
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+    if separate {
+        eprintln!("qutefg: synchronized passes (ms/frame, diagnostic only) sim={:.2} prepare+shadow={:.2} scene={:.2} resolve={:.2} present={:.2}",stages[0]/frames as f64,stages[1]/frames as f64,stages[2]/frames as f64,stages[3]/frames as f64,stages[4]/frames as f64);
+    }
+    report("benchmark (GPU-synchronized, offscreen)", &mut times);
+    Ok(())
+}
+pub fn benchmark(frames: u32) -> Result<(), String> {
+    #[cfg(all(feature = "gizlet-os", target_os = "linux"))]
+    let _context = headless::Context::new()?;
+    #[cfg(not(all(feature = "gizlet-os", target_os = "linux")))]
+    let _window = {
+        unsafe {
+            rl::SetConfigFlags(rl::ConfigFlags::FLAG_WINDOW_HIDDEN as u32);
+            rl::InitWindow(W, PANEL_H, c"QuteFG bench".as_ptr());
+        }
+        if !unsafe { rl::IsWindowReady() } {
+            return Err("could not open benchmark display".into());
+        }
+        Window
+    };
+    benchmark_frames(frames)
+}
+fn report(label: &str, times: &mut [f64]) {
+    times.sort_unstable_by(f64::total_cmp);
+    let n = times.len();
+    let avg = times.iter().sum::<f64>() / n as f64;
+    let over = times.iter().filter(|&&ms| ms > 25.).count();
+    eprintln!(
+        "qutefg: {label}: n={n} avg={avg:.2}ms fps={:.1} p95={:.2}ms >25ms={over}/{n}",
+        1000. / avg,
+        times[(95 * n).div_ceil(100) - 1]
+    );
+}
+
+pub fn play(capture: Option<(PathBuf, u32)>, screen_benchmark: Option<u32>) -> Result<(), String> {
     #[cfg(all(feature = "gizlet-os", target_os = "linux"))]
     if let Some((path, ticks)) = &capture {
         let _context = headless::Context::new()?;
@@ -293,7 +431,7 @@ pub fn play(capture: Option<(PathBuf, u32)>) -> Result<(), String> {
     if let Some((path, ticks)) = capture {
         return capture_frame(&path, ticks, true);
     }
-    let canvas = Canvas::new(W * 2, H * 2)?;
+    let canvas = Playfield::new()?;
     let mut renderer = Renderer::new()?;
     let mut duel = Duel::new();
     let mut controls = Controls::default();
@@ -301,10 +439,27 @@ pub fn play(capture: Option<(PathBuf, u32)>) -> Result<(), String> {
     let start = Instant::now();
     let mut last = 0.;
     let mut debt = 0.;
+    let mut screen_times = Vec::new();
+    let mut previous_swap = Instant::now();
+    let mut swaps = 0u32;
+    let mut demo_frame = 0u32;
+    let mut replay = Controls::default();
+    let mut frame_times = Vec::with_capacity(240);
+    let verbose = std::env::var_os("QUTEFG_PERF").is_some();
     while !unsafe { rl::WindowShouldClose() } {
         let now = start.elapsed().as_secs_f64();
         // Do not simulate minutes of old input after suspension or a debugger stop.
-        debt += (now - last).min(STEP * 8.);
+        let interval = now - last;
+        if last > 0. && interval > 0. {
+            frame_times.push(interval * 1000.);
+            if frame_times.len() == 240 {
+                if verbose || frame_times.iter().filter(|&&t| t > 25.).count() > 12 {
+                    report("interactive (includes display wait)", &mut frame_times);
+                }
+                frame_times.clear();
+            }
+        }
+        debt += interval.min(STEP * 8.);
         last = now;
         controls.poll(&input.read(now, false));
         if controls.take(Button::Select) {
@@ -316,7 +471,12 @@ pub fn play(capture: Option<(PathBuf, u32)>) -> Result<(), String> {
             debt = 0.;
         }
         while debt >= STEP {
-            duel.tick(controls.tick_command());
+            if screen_benchmark.is_some() {
+                demo_tick(&mut duel, &mut replay, demo_frame);
+                demo_frame += 1;
+            } else {
+                duel.tick(controls.tick_command());
+            }
             debt -= STEP;
         }
         unsafe {
@@ -326,6 +486,21 @@ pub fn play(capture: Option<(PathBuf, u32)>) -> Result<(), String> {
         unsafe {
             canvas.present(rl::GetScreenWidth(), rl::GetScreenHeight());
             rl::EndDrawing();
+        }
+        if let Some(n) = screen_benchmark {
+            let after = Instant::now();
+            if swaps >= 45 {
+                screen_times.push(after.duration_since(previous_swap).as_secs_f64() * 1000.);
+            }
+            swaps += 1;
+            previous_swap = after;
+            if screen_times.len() >= n as usize {
+                report(
+                    "screen benchmark (includes DRM swap and pacing)",
+                    &mut screen_times,
+                );
+                break;
+            }
         }
     }
     Ok(())

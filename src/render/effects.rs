@@ -8,14 +8,21 @@ fn line(a: rl::Vector2, b: rl::Vector2, w: f32, col: rl::Color) {
 fn dot(p: rl::Vector2, r: f32, col: rl::Color) {
     unsafe { rl::DrawCircleV(p, r, col) }
 }
-pub(super) fn skeleton(actor: &Actor, w: &M, cam: rl::Camera3D, dir: f32, unit: f32) {
-    let p = |j, o| projected(actor.socket(j, o, w), cam);
+pub(super) fn skeleton(
+    actor: &Actor,
+    w: &M,
+    cam: rl::Camera3D,
+    size: [i32; 2],
+    dir: f32,
+    unit: f32,
+) {
+    let p = |j, o| projected(actor.socket(j, o, w), cam, size);
     let zero = [0.; 3];
     let bone = color(254, 241, 195, 255);
     let far = color(198, 165, 195, 255);
     let hole = color(49, 34, 58, 255);
     let limb = |a, b, c| {
-        line(a, b, (unit * 0.045).max(1.5), c);
+        line(a, b, (unit * 0.045).max(size[1] as f32 / 480.), c);
         dot(a, unit * 0.032, c);
         dot(b, unit * 0.032, c)
     };

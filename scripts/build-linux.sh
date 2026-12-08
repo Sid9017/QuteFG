@@ -13,6 +13,7 @@ unsquashfs -no-progress -no-xattrs -d "$runtime" /runtime.sqfs
 mkdir -p /build/link
 ln -sf "$runtime/lib/libraylib.so.600" /build/link/libraylib.so
 ln -sf "$runtime/lib/libEGL.so.1" /build/link/libEGL.so.1
+ln -sf "$runtime/lib/libGLESv2.so.2" /build/link/libGLESv2.so.2
 export RUSTFLAGS='-Lnative=/build/link -Clink-arg=-Wl,--allow-shlib-undefined'
 # Newer EGL/DRM/glibc behind the runtime .so need not be installed on the
 # bookworm compiler; pack.py checks the entire closure with the REAL loader.

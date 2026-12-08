@@ -4,7 +4,7 @@
 
 ## Play the existing package
 
-Copy `dist/io.github.sid9017.qutefg-0.1.0-aarch64-unknown-linux-gnu-lite.gzl` to the handheld. In its shell, run `gizlet install /path/to/io.github.sid9017.qutefg-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, then launch **QuteFG** from Games. Select returns to the launcher. This is a local sideload, not a Store release.
+Copy `dist/io.github.sid9017.qutefg-0.1.1-aarch64-unknown-linux-gnu-lite.gzl` to the handheld. In its shell, run `gizlet install /path/to/io.github.sid9017.qutefg-0.1.1-aarch64-unknown-linux-gnu-lite.gzl`, then launch **QuteFG** from Games. Select returns to the launcher. This is a local sideload, not a Store release.
 
 ## Build the handheld package
 
@@ -36,14 +36,35 @@ cargo run --locked --release
 cargo run --locked --release -- --smoke
 cargo run --locked --release -- --capture opening.png 0
 cargo run --locked --release -- --capture combat.png 87
+cargo run --locked --release -- --benchmark 240
 ```
 
-Default Cargo builds raylib 6.0's bundled desktop backend. On macOS, use the Command Line Tools and `LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib` if bindgen cannot locate libclang. On Linux, desktop raylib also needs the development packages for OpenGL and X11. The headless simulation does not open a display. Desktop frame capture uses the actual graphics window and writes a 640×480 PNG plus a sibling `.pose.json` for matching web-reference frames. On the device-target build only, `--capture` uses an EGL surfaceless pbuffer so the same packaged executable, shaders, animation and render targets can also be tested in ARM64 Linux without a KMS card. Interactive launches still use the DRM raylib window and actual inputs.
+Default Cargo builds raylib 6.0's bundled desktop backend. On macOS, use the Command Line Tools and `LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib` if bindgen cannot locate libclang. On Linux, desktop raylib also needs the development packages for OpenGL and X11. The headless simulation does not open a display. Desktop frame capture uses the actual graphics window and writes a 640×480 PNG plus a sibling `.pose.json` for matching web-reference frames. On the device-target build, `--capture` and `--benchmark` use EGL surfaceless rendering so the packaged executable, shaders, animation and render targets can be tested without a KMS card. Interactive launches still use the DRM raylib window and actual inputs.
 
-The native arena is 16:9 with no HUD. It draws the scene into a **1280×720 color + depth target** and uses a single bilinear GPU sample per output pixel when resolving to 640×360. At this exact 2:1 ratio the four source pixel centers contribute equally. This smooths silhouettes in the scene itself; it does not assume window MSAA applies to offscreen textures. The R36S panel fits the scene at rows 60–419, with `#121220` margins. Captures use the same GPU resolve, not a CPU resize. Four times as many scene pixels cost fill rate and bandwidth: the scene's RGBA8 color allocation alone is ~3.52 MiB, plus ~1.76–3.52 MiB for depth, before shadows, geometry and driver overhead. No handheld frame-rate claim follows from a desktop benchmark.
+The 16:9 playfield occupies rows 60–419 of the 640×480 panel, with `#121220` margins and no HUD. Version 0.1.0 shaded a 1280×720 scene and reduced it by half. Version 0.1.1 requests a multisampled color/depth framebuffer at **640×360** instead: antialiasing uses coverage samples along geometry edges without shading the whole scene at 1280×720. The driver chooses the supported sample count; startup prints the renderer, playfield dimensions and actual AA mode. If MSAA is unavailable, the game uses a filtered 800×450 scene. Captures use the same scene and resolve path as play.
+
+The handheld default keeps the original fighters' 3D pose meshes resident on the GPU. It draws the arena and fighters with vertex colors and projects small pose-specific cast-shadow textures onto the deck; the fighters are not sprites. Desktop builds default to the more expensive quality lighting path. `QUTEFG_RENDER=quality gizlet run io.github.sid9017.qutefg` selects that lighting on the handheld for comparison; it is not the recommended performance setting. `QUTEFG_RENDER=fast` explicitly selects the handheld path on either build.
 
 The [official input reader](https://github.com/gizlet/device-input/tree/v1.2.0) uses `r36s_Gamepad` evdev events, applies `GIZLET_INPUT_CONFIG`/`GIZLET_SWAP_AB`, and also supports desktop keyboard/controllers. D-pad or left stick moves; A light, B heavy, X jump, Y hold guard, L1 kick, R1 skill, Start reset, Select exit. A/B in the air trigger air attacks. Default keys: arrows or A/D move; K/J/I/U map to A/B/X/Y; Q/E are L1/R1 and P/O are Start/Select. Unit tests check logical pad positions, held guard, single-use edges, and taps between simulation ticks.
 
-**Local verification:** the official v0.5.7 ARM64 Gizlet CLI installed the archive, listed it and launched `gizlet run io.github.sid9017.qutefg --smoke` in a disposable Linux profile with networking disabled. The extracted runtime rendered opening/combat PNGs with Mesa 25.0.7 llvmpipe and OpenGL ES 3.2. The macOS desktop path rendered the same two poses; the ten Rust tests passed both on macOS and using the ARM64 runtime loader.
+## Verification and timing
 
-**Verification boundary:** desktop graphics and ARM64 Runtime 1 software-rendered GLES exercise real framebuffers and shaders, not the physical R36S panel or its Panfrost/KMS page flips. Validate handheld performance, controls, and return-to-launcher behavior on a real unit before claiming a hardware test.
+The official v0.5.7 ARM64 Gizlet CLI installed and listed 0.1.1 in a disposable offline Linux profile. `gizlet run io.github.sid9017.qutefg --smoke` passed 3,600 ticks, combat damage, four rounds and reset. The installed app used the default fast renderer to capture opening (tick 0) and combat (tick 87) PNGs at 640×480. Both poses matched 0.1.0's pose JSON. Runtime 1's llvmpipe reported 4× coverage MSAA; the quality override also rendered, and all 10 release-mode ARM64 tests passed. These checks verify the package, not handheld speed.
+
+**Physical R36S LCD results.** Both runs used the same handheld (Mali-G31/Panfrost, GLES 3.1, Mesa 25.0.7) and its real 640×480 KMS display. Both replayed the same fixed 60 Hz simulation input sequence after launch and excluded 45 warm-up swaps. These are displayed-frame intervals, including presentation and pacing, not offscreen throughput.
+
+| Build | Measured frames | Mean interval | Displayed FPS | p95 interval | Frames over 25 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.1.0 (`dbcb0c9` + benchmark loop; original renderer) | 360 | 231.23 ms | 4.3 | 245.57 ms | 360/360 |
+| 0.1.1 (packaged executable, default settings) | 900 | 19.85 ms | 50.4 | 20.82 ms | 14/900 |
+
+The final executable rendered the full 640×360 playfield with **4× coverage MSAA**, without a renderer or resolution override. It was run through a separate temporary probe on the device rather than replacing the installed 0.1.0 game. Its SHA-256 was `2c4007771d63308bc2acef8f122aa355e32902633ee7d2d20f5fb6dcda783770`, matching `bin/qutefg` from the release archive (archive SHA-256: `e7dcda2b1ac3990d54d824532d7add79a1d6979af6d6afab3722993fde7a9fa3`). The different sample counts are shown explicitly: this was a replay on one device, not a guarantee for every fight or unit.
+
+**Repeat the measurement.** `--screen-benchmark` opens the normal display, replays deterministic game inputs and includes the real DRM swap and frame pacing. It discards the first 45 displayed frames and reports the next requested number. `--benchmark` instead renders offscreen and waits for GL completion each frame; its result is not an LCD frame rate. A 60 Hz simulation is not a claim of 60 displayed frames per second.
+
+```sh
+gizlet run io.github.sid9017.qutefg --screen-benchmark 900
+QUTEFG_PERF=1 gizlet run io.github.sid9017.qutefg
+```
+
+The second command starts normal play with a frame-time report every 240 frames (`interactive (includes display wait)`). Record the startup GL renderer/AA line and the mean, p95 and number of frames over 25 ms; exit with Select. Neither an offscreen ARM64 render nor a desktop run substitutes for this test.
