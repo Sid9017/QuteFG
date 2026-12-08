@@ -1,0 +1,44 @@
+id = "io.github.sid9017.qutefg"
+name = "QuteFG"
+version = "0.1.0"
+kind = "app"
+category = "game"
+subcategories = ["action", "arcade"]
+description = "A pocket-sized 3D fighting game against a local computer opponent."
+color = "#21414A"
+runtime = 1
+icon = "assets/icon.png"
+publish = false
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/qutefg"
+
+[[controls]]
+button = "dpad"
+action = "Move left or right (or use the left stick)"
+[[controls]]
+button = "a"
+action = "Light attack (also in the air)"
+[[controls]]
+button = "b"
+action = "Heavy attack (also in the air)"
+[[controls]]
+button = "x"
+action = "Jump"
+[[controls]]
+button = "y"
+action = "Hold to guard"
+[[controls]]
+button = "l"
+action = "Kick"
+[[controls]]
+button = "r"
+action = "Skill"
+[[controls]]
+button = "start"
+action = "Reset the duel"
+[[controls]]
+button = "select"
+action = "Return to Launcher"

@@ -1,0 +1,22 @@
+[package]
+name = "qutefg"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+
+[[bin]]
+name = "qutefg"
+path = "src/main.rs"
+
+[features]
+# Runtime 1 supplies raylib with the DRM/GLES backend. Don't build a desktop copy.
+gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
+
+[dependencies]
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.2.0", features = ["raylib"] }
+raylib-sys = "=6.0.0"
+
+[profile.release]
+strip = true
+lto = "thin"

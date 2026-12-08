@@ -98,21 +98,53 @@ function plate(parent, color, points, z, depth, bevel = .007) {
 }
 
 function linkCap(head) {
-  // The opening sits behind the hair part. The last rings turn back down past the nape.
+  // Let the stocking cap trail backward (local -Z), into negative space in the side view.
   const sections = [
     [0, 1.91, 0, .522, .514, .13], [0, 2.015, -.016, .516, .492, .08],
     [.021, 2.116, -.089, .446, .405, .41], [.075, 2.17, -.217, .347, .284, .94],
-    [.19, 2.15, -.39, .24, .191, 1.57], [.33, 2.055, -.51, .157, .122, 2.14],
-    [.462, 1.906, -.546, .081, .072, 2.65], [.527, 1.801, -.53, .014, .014, 2.98],
+    [.048, 2.15, -.42, .265, .195, 1.57], [.072, 2.09, -.63, .199, .147, 1.95],
+    [.085, 1.98, -.82, .125, .106, 2.07], [.074, 1.87, -1.01, .066, .060, 2.03],
+    [.056, 1.84, -1.14, .013, .014, 1.84],
   ];
   const ring = ([x, y, z, rx, rz, bend]) => Array.from({length: 14}, (_, i) => {
     const a = (i + .5) * TAU / 14, d = Math.cos(a) * rz;
     return [x + rx * Math.sin(a), y + Math.sin(bend) * d, z + Math.cos(bend) * d];
   });
   // The front edge rises above the eyes and exposes the fringe.
-  rings(head, forest, sections.map(ring));
+  const tube=rings(head, forest, sections.map(ring));
+  const geom=tube.geometry, weights=[], indices=[];
+  // Blend adjacent hinges without hinge seams; the first four rings never deform.
+  const pairs=[[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,1,.12],[0,1,.82],[1,2,.20],[1,2,.88],[2,2,0]];
+  for(let i=0;i<geom.attributes.position.count;i++){
+    const section=i<sections.length*14?Math.floor(i/14):i<(sections.length+1)*14?0:sections.length-1;
+    const [a,b,w]=pairs[section];indices.push(a,b,0,0);weights.push(1-w,w,0,0);
+  }
+  geom.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(indices,4));
+  geom.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
+  const root=group(head,0,0,0,true), fold=group(root,.048,2.15,-.42,true), tip=group(fold,.037,-.17,-.40,true);
+  root.name='Link_CapRoot';fold.name='Link_CapFold';tip.name='Link_CapTip';
+  const cloth=new THREE.SkinnedMesh(geom,tube.material);head.remove(tube);head.add(cloth);
+  cloth.frustumCulled=false;cloth.castShadow=cloth.receiveShadow=true;cloth.userData.softCap=true;
+  head.updateWorldMatrix(true,true);cloth.bind(new THREE.Skeleton([root,fold,tip]));
   rings(head, leaf, [[0,1.906,0,.523,.515,.13],[0,1.922,-.002,.53,.522,.13],
     [0,1.973,-.008,.527,.515,.10]].map(ring));
+  return (action,t)=>{
+    // Deterministic secondary motion: a delayed second link and a smaller return swing.
+    // Relative time, not an incremental spring, keeps hitstop and frame scrubbing stable.
+    function swing(u){
+      if(u<=0||u>=1)return 0;
+      if(action==='walk')return .30*Math.sin(TAU*u)-.08*Math.sin(2*TAU*u);
+      if(action==='idle')return .045*Math.sin(TAU*u);
+      if(action==='guard')return .14*envelope(u,0,.15,.18,.45)-.08*envelope(u,.36,.52,.55,.76);
+      if(action==='jump')return -.29*envelope(u,.04,.20,.24,.33)+.47*envelope(u,.26,.46,.53,.68)-.36*envelope(u,.64,.81,.85,.93)+.10*envelope(u,.88,.94,.95,1);
+      const power=({heavy:1.13,skill:.95,hurt:.9,light:.66,airLight:.66,airHeavy:1.13})[action]??.86;
+      return power*(-.23*envelope(u,.04,.24,.29,.40)+.49*envelope(u,.28,.44,.48,.64)-.30*envelope(u,.56,.70,.73,.88)+.08*envelope(u,.80,.88,.90,1));
+    }
+    const loop=action==='idle'||action==='walk';
+    const lag=loop?(t+.92)%1:Math.max(0,(t-.08)/.92);
+    const a=swing(t), b=swing(lag);
+    fold.rotation.set(a,.10*a,.045*a);tip.rotation.set(.97*b,.28*b,.04*b);
+  };
 }
 
 function strawHat(head) {
@@ -133,7 +165,7 @@ function heroHead(parent, link, skin) {
   const head = group(parent, 0, -neckHeight, 0);
   const hair = link ? 0xdeac4d : 0x302c2b;
   addMesh(head, referenceGeometry(link ? 'rogueHead' : 'knightHead', {0:skin, 1:hair, 2:ink}));
-  if (link) { linkCap(head); return; }
+  if (link) return linkCap(head);
   // Broad uneven fringe folds forward from under the hat. Each lock has one raised ridge.
   for (const [ax, ay, az, bx, by, bz, tx, ty, tz] of [
     [-.43,1.916,.22,-.30,1.928,.38,-.401,1.715,.295],
@@ -445,7 +477,7 @@ function buildHero(link) {
   const body = joint(group(pelvis), 'Chest');
   const head = joint(group(body, 0, neckHeight - hipHeight, 0), 'Head');
   clothes(body, link, skin);
-  heroHead(head, link, skin);
+  const poseCap=heroHead(head, link, skin);
   const arms = [], legs = [];
   for (const s of sides) {
     const side = s === 1 ? 'Left' : 'Right';
@@ -467,6 +499,7 @@ function buildHero(link) {
       node.scale.copy(s);
     }
     const phase = THREE.MathUtils.clamp(t, 0, 1);
+    poseCap?.(action,phase);
     if (phase === 0 || phase === 1) {
       if (action === 'walk') locomotion(rig, action, 0);
       return;
@@ -476,7 +509,7 @@ function buildHero(link) {
       else piratePunch(rig, phase, action === 'skill');
     } else locomotion(rig, action, phase);
   }
-  return { root, pose };
+  return { root, pose, poseCap };
 }
 
 export function buildLink() { return buildHero(true); }

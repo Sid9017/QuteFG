@@ -302,5 +302,6 @@ export function createCombatPose(model, id) {
       } else sample(action, phase);
       motion.position.y+=lift??0;
     }
+    model.poseCap?.(action,phase);
   };
 }

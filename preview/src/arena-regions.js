@@ -93,7 +93,8 @@ function heroRegions(root, link, regions) {
   const {hurt, hit, guard, parry, core, soles} = regions;
   const node = label => root.getObjectByName(`${root.name}_${label}`);
   const chest = node('Chest'), head = node('Head');
-  head.traverse(o => { if (o.isMesh) core.push(support(o)); });
+  // A swinging cloth tip is cosmetic, not a wall that pushes the other fighter.
+  head.traverse(o => { if (o.isMesh && !o.userData.softCap) core.push(support(o)); });
   // Clothes are on a rigid, unnamed child of Chest. The articulated limbs
   // are separate named bones, and must be free to reach across the push box.
   chest.children.find(o => !o.name && o.isGroup).traverse(o => { if (o.isMesh) core.push(support(o)); });

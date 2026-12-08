@@ -1,0 +1,17 @@
+Cloud Pass Terrace • native model credits
+
+Link's human body, head and limb geometry are adapted from Kay Lousberg's
+KayKit Adventurers Character Pack 1.0, released under CC0 1.0:
+https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/tree/672074b73ba276876a19e8816ecdc5241817ab47
+https://creativecommons.org/publicdomain/zero/1.0/
+The packed reference geometry, palette adaptation and part provenance are in
+preview/src/human-reference.js. The native files preserve the project's rig,
+weights, costumes, equipment, poses, Pikachu geometry and terrace design from
+preview/src/{heroes,beasts,arena-poses,arena-stage}.js. Link and Pikachu are
+fan depictions; KayKit's license does not grant rights to those characters.
+
+Reproduce link.qfm, pikachu.qfm and terrace.qfs from the repository root:
+  npm ci --prefix preview
+  node preview/bake-native.mjs
+The baked little-endian indexed meshes are embedded in the native executable.
+The target device does not need Node, Three.js, an art converter or a browser.
