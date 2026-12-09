@@ -74,8 +74,24 @@ export function createFight(){
     const distance=ranged?1.85:preparing?contactDistance:2.23;
     travel(f,Math.abs(gap-distance)>.05?Math.sign(gap-distance)*f.dir*.92:0);
   }
+  // World positions of the striking part's tip over the last few frames
+  // (oldest first), so effects can follow a punch, a blade arc or a kick.
+  function strikePath(a,contact){
+    const d=duration[a.action]; if(!d)return null;
+    const caps=[];
+    for(let k=6;k>=0;k--){
+      const lift=jumpHeight(a.id,a.flight>=0?Math.max(0,a.flight-k):-1);
+      const cap=sampleRegions(a,a.action,Math.min(1,Math.max(0,a.frame-k)/d),lift).hit.find(c=>c.part===contact.strike);
+      if(cap)caps.push(cap);
+    }
+    if(caps.length<2)return null;
+    const last=caps[caps.length-1], lx=(contact.x-a.x)*a.dir;
+    const tipB=Math.hypot(last.bx-lx,last.by-contact.y)<=Math.hypot(last.ax-lx,last.ay-contact.y);
+    return caps.map(c=>[a.x+a.dir*(tipB?c.bx:c.ax),tipB?c.by:c.ay]);
+  }
   function applyContact(a,b,move,contact){
     a.spent=true;
+    contact.path=strikePath(a,contact);
     if(contact.blocked && contact.target==='shield')a.shieldContact=a.frame;
     const freeze=contact.blocked?5:({light:4,kick:6,heavy:8,skill:9,airLight:5,airHeavy:8}[move]);
     state.stop=Math.max(state.stop,freeze);
