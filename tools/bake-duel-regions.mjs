@@ -3,14 +3,14 @@
 import {writeFileSync} from 'node:fs';
 import {createRegionSampler} from '../preview/src/arena-sample-rig.js';
 import {duration} from '../preview/src/arena-timing.js';
-const sample=createRegionSampler(), records=[], offsets=[];
+const sample=createRegionSampler({native:true}), records=[], offsets=[];
 const actions=['idle','walk','jump','light','heavy','kick','airLight','airHeavy','guard','skill','hurt','ko'];
 const fmt=x=>Math.round(x*512);
 let length=0;
-for(const id of ['link','pikachu']) for(const action of actions){
+for(const reversed of [false,true]) for(const id of ['link','pikachu']) for(const action of actions){
   const n=duration[action]??(action==='idle'||action==='walk'?48:1);
   for(let i=0;i<n;i++){
-    offsets.push(length);const r=sample({id,dir:id==='link'?1:-1},action==='ko'?'hurt':action,action==='guard'?.5:action==='ko'?.5:i/n,0);
+    offsets.push(length);const r=sample({id,dir:(id==='link'?1:-1)*(reversed?-1:1)},action==='ko'?'hurt':action,action==='guard'?.5:action==='ko'?.5:i/n,0);
     const bytes=[];const short=x=>{const q=fmt(x); bytes.push(q&255,(q>>8)&255);};
     // One torso/feet push extent and a separate authority for a solid shield face.
     // Use height strips: e.g., Pikachu's ears must not push Link's boots sideways.

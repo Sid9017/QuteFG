@@ -122,6 +122,16 @@ impl Cpu {
     }
     pub(super) fn decide(&mut self, me: &Fighter, enemy: &Fighter) -> Command {
         let mut cmd = Command::default();
+        let towards = if (enemy.x - me.x).abs() > 0.03 {
+            (enemy.x - me.x).signum()
+        } else {
+            me.facing
+        };
+        if me.perch > 0 {
+            cmd.jump = true;
+            cmd.axis = towards;
+            return cmd;
+        }
         if self.remaining == 0 {
             if enemy.action == Action::Guard {
                 self.guarding = self.guarding.saturating_add(1)
@@ -142,10 +152,10 @@ impl Cpu {
                 }
             }
             self.strafing = match self.intent {
-                Intent::Approach => me.facing,
-                Intent::Hop => me.facing * 0.77,
-                Intent::Backstep => -me.facing,
-                Intent::Jab | Intent::LowKick => me.facing * 0.38,
+                Intent::Approach => 1.,
+                Intent::Hop => 0.77,
+                Intent::Backstep => -1.,
+                Intent::Jab | Intent::LowKick => 0.38,
                 _ => 0.,
             };
         } else {
@@ -155,7 +165,7 @@ impl Cpu {
             if self.intent == Intent::Approach && (enemy.x - me.x).abs() < 1.05 * FIGHTER_SCALE {
                 0.
             } else {
-                self.strafing
+                self.strafing * towards
             };
         cmd.guard = self.intent == Intent::Brace;
         cmd

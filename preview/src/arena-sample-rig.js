@@ -4,12 +4,12 @@ import {bindRegions} from './arena-regions.js';
 
 // Sample in model space so cached frame data remains valid after movement or pushback.
 // Only the two participating rigs are built on demand. Tick and renderer use the same poses.
-export function createRegionSampler() {
+export function createRegionSampler(options) {
   const rigs = new Map();
   return (fighter, action, phase, lift) => {
     if (!rigs.has(fighter.id)) {
       const model = cast.find(entry => entry.id === fighter.id).build();
-      rigs.set(fighter.id, {model, pose:createCombatPose(model, fighter.id),
+      rigs.set(fighter.id, {model, pose:createCombatPose(model, fighter.id, options),
         read:bindRegions(model,fighter.id), frames:new Map()});
     }
     const rig = rigs.get(fighter.id);

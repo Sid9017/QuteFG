@@ -3,6 +3,8 @@ mod effects;
 mod fast;
 mod lighting;
 mod model;
+mod particles;
+mod thunderbolt;
 use crate::game::{Action, Duel, Fighter, Kind, FIGHTER_SCALE};
 use model::{Actor, Surface, ID, M, P};
 use raylib_sys as rl;
@@ -47,6 +49,7 @@ pub struct Renderer {
     models: [Actor; 2],
     path: Path,
     world: [M; 2],
+    particles: particles::Particles,
 }
 impl Renderer {
     pub fn new() -> Result<Self, String> {
@@ -78,6 +81,7 @@ impl Renderer {
                 Path::Lit(lighting::Lighting::new()?)
             },
             world: [ID; 2],
+            particles: particles::Particles::new()?,
         })
     }
     /// Called before the platform binds its playfield target.
@@ -105,6 +109,9 @@ impl Renderer {
     }
     pub fn draw(&mut self, duel: &Duel, width: i32, height: i32) {
         let x = duel.camera_x();
+        // During the sustained two-body electric cel, keep the original
+        // opponent X-ray visible. This is presentation only, not hitstun.
+        let opponent_xray = duel.fighters[1].discharging() || duel.shock > 0;
         let cam = rl::Camera3D {
             position: v3([x, 3.12, 11.65]),
             target: v3([x, 1.46, 0.]),
@@ -117,20 +124,52 @@ impl Renderer {
             rl::BeginMode3D(cam)
         }
         match &self.path {
-            Path::Fast(fast) => fast.draw(&self.stage, &self.models, &self.world, duel.shock > 0),
+            Path::Fast(fast) => fast.draw(
+                &self.stage,
+                &self.models,
+                &self.world,
+                duel.fighters.each_ref().map(Fighter::reversed),
+                opponent_xray,
+            ),
             Path::Lit(lighting) => {
                 lighting.eye(cam.position);
                 self.stage.draw(lighting.stage(), &ID);
                 for i in 0..2 {
-                    lighting.shocked(i == 0 && duel.shock > 0);
+                    lighting.shocked(i == 0 && opponent_xray);
                     self.models[i]
                         .surface
                         .draw(lighting.material(), &self.world[i]);
                 }
             }
         }
+        let mut contacts = duel.contacts;
+        // Electric hits belong to the entirely 2D discharge, not the 3D shard pass.
+        contacts[1] = contacts[1].filter(|c| c.action != Action::Skill);
+        self.particles.draw(&contacts);
         unsafe { rl::EndMode3D() }
-        if duel.shock > 0 {
+        thunderbolt::draw(
+            &duel.fighters,
+            &self.models,
+            &self.world,
+            cam,
+            [width, height],
+        );
+        for hit in duel.contacts.iter().flatten().filter(|hit| hit.rear) {
+            let [x, y] = hit.point;
+            let p = projected(
+                [x, y + 0.39 + 0.016 * f32::from(hit.age), 0.25],
+                cam,
+                [width, height],
+            );
+            let x = p.x.round() as i32 - 22;
+            let y = p.y.round() as i32;
+            let a = 245_u8.saturating_sub(hit.age * 12);
+            unsafe {
+                rl::DrawText(c"BACK HIT".as_ptr(), x + 1, y + 1, 10, color(39, 28, 46, a));
+                rl::DrawText(c"BACK HIT".as_ptr(), x, y, 10, color(255, 232, 171, a));
+            }
+        }
+        if opponent_xray {
             let f = &duel.fighters[0];
             let size = [width, height];
             let low = projected([f.x, f.y, 0.], cam, size);

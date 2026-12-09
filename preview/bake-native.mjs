@@ -32,7 +32,7 @@ function corners(mesh,fn){
   }}
 }
 function bakeActor(id,model){
-  const {root}=model, sample=createCombatPose(model,id), mesh=indexed(), slots=[],slotKeys=new Map();
+  const {root}=model, sample=createCombatPose(model,id,{native:true}), mesh=indexed(), slots=[],slotKeys=new Map();
   const slot=(key,read)=>{if(!slotKeys.has(key)){slotKeys.set(key,slots.length);slots.push(read)}return slotKeys.get(key)};
   const rigid=n=>slot(n,()=>n.matrixWorld);
   const get=name=>{const n=root.getObjectByName(name);if(!n)throw Error(name);return n};
@@ -40,6 +40,10 @@ function bakeActor(id,model){
   root.updateMatrixWorld(true);
   root.traverse(n=>{
     if(!n.isMesh)return;
+    if(id==='pikachu') {
+      // Native cheek and bolt artwork is drawn in screen space, never baked into the mesh.
+      for(let p=n;p;p=p.parent) if(p.userData.effectCel||/^(PikaDischarge|Thunderbolt)/.test(p.name))return;
+    }
     let parent=n;while(!parent.name)parent=parent.parent;
     if(n.userData.effectCel)parent=n.parent; // animated unnamed arc/impact/sparks nodes
     const first=mesh.idx.length;

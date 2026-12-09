@@ -59,7 +59,7 @@ pub(super) struct Fast {
     actor: Program,
     shadow: Program,
     quad: Surface,
-    atlas: [Atlas; 2],
+    atlas: [[Atlas; 2]; 2],
     tile: i32,
     shock: i32,
     passes: u8,
@@ -72,8 +72,18 @@ impl Fast {
         let shock = unsafe { rl::GetShaderLocation(actor.0.shader, c"shock".as_ptr()) };
         let tile = unsafe { rl::GetShaderLocation(shadow.0.shader, c"tile".as_ptr()) };
         let atlas = [
-            Atlas::load(include_bytes!("../../assets/models/link-shadows.png"))?,
-            Atlas::load(include_bytes!("../../assets/models/pikachu-shadows.png"))?,
+            [
+                Atlas::load(include_bytes!("../../assets/models/link-shadows.png"))?,
+                Atlas::load(include_bytes!(
+                    "../../assets/models/link-reversed-shadows.png"
+                ))?,
+            ],
+            [
+                Atlas::load(include_bytes!("../../assets/models/pikachu-shadows.png"))?,
+                Atlas::load(include_bytes!(
+                    "../../assets/models/pikachu-reversed-shadows.png"
+                ))?,
+            ],
         ];
         let quad = Surface::upload(
             vec![[0., 0., 0.], [0., 0., 1.], [1., 0., 0.], [1., 0., 1.]],
@@ -101,7 +111,14 @@ impl Fast {
             passes,
         })
     }
-    pub(super) fn draw(&self, stage: &Surface, actors: &[Actor; 2], world: &[M; 2], shocked: bool) {
+    pub(super) fn draw(
+        &self,
+        stage: &Surface,
+        actors: &[Actor; 2],
+        world: &[M; 2],
+        reversed: [bool; 2],
+        shocked: bool,
+    ) {
         if self.passes & 1 != 0 {
             stage.draw(self.stage.0, &ID);
         }
@@ -126,7 +143,7 @@ impl Fast {
                     3.,
                     w[11] - w[7] * 4.8 / 7. - 2.125,
                 ];
-                let tex = self.atlas[i].0;
+                let tex = self.atlas[i][usize::from(reversed[i])].0;
                 let scale = [192. / tex.width as f32, 48. / tex.height as f32];
                 let k = a.frame_index;
                 let tile = [
