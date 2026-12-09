@@ -7,6 +7,7 @@ import {createFight, poseFrame} from './arena-fight.js';
 import {createInput} from './arena-input.js';
 import {electricFrame} from './arena-electric.js';
 import {drawShockSkeleton} from './arena-shock.js';
+import {createImpact, presets} from './arena-impact.js';
 
 function start() {
   const canvas=document.getElementById('scene'), overlay=document.getElementById('electric');
@@ -38,14 +39,43 @@ function start() {
   }
   new ResizeObserver(resize).observe(canvas);resize();
   const fight=createFight(),input=createInput();
+  const params=new URLSearchParams(location.search);
+  const impact=createImpact(scene,params.get('fx'));
+  let speed=params.has('pause')?0:params.has('slow')?.25:1;
+  const picker=document.getElementById('fx-picker'), note=document.getElementById('fx-note'), slow=document.getElementById('fx-slow');
+  for (const preset of presets) {
+    const button=document.createElement('button');
+    button.type='button'; button.dataset.fx=preset.id; button.innerHTML=`<kbd>${preset.key}</kbd>${preset.label}`;
+    button.addEventListener('click',()=>choose(preset.id));
+    picker.insertBefore(button,slow);
+  }
+  function choose(id) {
+    impact.select(id);
+    for (const button of picker.querySelectorAll('[data-fx]')) button.setAttribute('aria-pressed',String(button.dataset.fx===id));
+    note.textContent=impact.preset.note;
+    if (location.protocol !== 'file:') {
+      const url=new URL(location.href); url.searchParams.set('fx',id); history.replaceState(null,'',url);
+    }
+  }
+  function setSlow(on) { speed=on?.25:1; slow.setAttribute('aria-pressed',String(on)); }
+  slow.addEventListener('click',()=>setSlow(speed===1));
+  window.addEventListener('keydown',event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    const preset=presets.find(p=>'Digit'+p.key===event.code);
+    if (preset) choose(preset.id);
+    if (event.code==='KeyP') setSlow(speed===1);
+  });
+  choose(impact.preset.id); slow.setAttribute('aria-pressed',String(speed===.25));
+  // Paused captures can step the same simulation used during normal playback.
+  if(params.has('pause')) window.arenaPreview={fight,camera,impact,createFight,step(n=1){for(let i=0;i<n;i++){fight.tick(input());impact.tick(fight.state);}}};
   const showcase={'#straight':0,'#thunderbolt':1}[location.hash];
   if(showcase!==undefined){
     for(let i=0;i<1300 && !(fight.state.pair===showcase && fight.state.beat===266);i++)fight.tick();
   }
   let previous=performance.now(),debt=0,shocked=null;
   function render(now){
-    const delta=Math.min((now-previous)/1000,.1);previous=now;debt+=delta;
-    while(debt>=1/60){fight.tick(input());debt-=1/60;}
+    const delta=Math.min((now-previous)/1000,.1);previous=now;debt+=delta*speed;
+    while(debt>=1/60){fight.tick(input());impact.tick(fight.state);debt-=1/60;}
     const state=fight.state,fx=electricFrame(state),victim=fx.victim?.id;
     positionArenaCamera(camera,state.players[0].x,state.players[1].x);
     if(shocked!==victim){
@@ -62,7 +92,7 @@ function start() {
     renderer.render(scene,camera);
     ctx.clearRect(0,0,overlay.width,overlay.height);
     if(victim)drawShockSkeleton(ctx,actors[victim].root,camera);
-    Object.assign(canvas.dataset,{mode:state.manual?'manual':'demo',pair:String(state.pair),
+    Object.assign(canvas.dataset,{mode:state.manual?'manual':'demo',pair:String(state.pair),fx:impact.preset.id,particles:String(impact.particleCount),
       cameraX:camera.position.x.toFixed(3),actions:state.players.map(f=>f.action).join(','),positions:state.players.map(f=>f.x.toFixed(2)).join(','),
       lift:state.players.map(f=>poseFrame(f)[2].toFixed(2)).join(','),
       contact:state.effect?(state.effect.blocked?'block':'hit'):'',electric:victim?'xray':fx.phase});
