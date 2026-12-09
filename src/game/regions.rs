@@ -23,7 +23,9 @@ pub(super) fn pose(f: &Fighter) -> Pose {
         Action::Guard | Action::Ko => 0,
         _ => f.pose_frame() as usize % f.action.len() as usize,
     };
-    let index = if f.kind == Kind::Link { 0 } else { 351 } + START[f.action as usize] + frame;
+    let kind = if f.kind == Kind::Link { 0 } else { 351 };
+    let facing = if f.reversed() { 702 } else { 0 };
+    let index = facing + kind + START[f.action as usize] + frame;
     let offset =
         u32::from_le_bytes(BANK[8 + index * 4..12 + index * 4].try_into().unwrap()) as usize;
     let mut bytes = &BANK[offset..];
@@ -38,21 +40,42 @@ pub(super) fn pose(f: &Fighter) -> Pose {
 fn q(b: &[u8], i: usize) -> f32 {
     i16::from_le_bytes([b[2 * i], b[2 * i + 1]]) as f32 * SCALE
 }
-fn gap(a: &[u8], b: &[u8], ay: f32, by: f32, clear: f32) -> f32 {
+fn edge(band: &[u8], facing: f32, world_side: f32) -> f32 {
+    if facing == world_side {
+        q(band, 1)
+    } else {
+        -q(band, 0)
+    }
+}
+fn gap(a: &[u8], b: &[u8], left: &Fighter, right: &Fighter, clear: f32) -> f32 {
+    let (ay, by) = (left.y, right.y);
     let mut distance = 0.0f32;
     for l in a.chunks_exact(8) {
         for r in b.chunks_exact(8) {
             if q(l, 2) + ay < q(r, 3) + by && q(r, 2) + by < q(l, 3) + ay {
-                distance = distance.max(q(l, 1) + q(r, 1) + clear);
+                distance =
+                    distance.max(edge(l, left.facing, 1.) + edge(r, right.facing, -1.) + clear);
             }
         }
     }
     distance
 }
-pub(super) fn spacing(a: Pose, b: Pose, ay: f32, by: f32) -> f32 {
-    gap(a.push, b.push, ay, by, 0.06)
-        .max(gap(a.shield, b.push, ay, by, 0.01))
-        .max(0.12)
+pub(super) fn spacing(a: Pose, b: Pose, left: &Fighter, right: &Fighter) -> f32 {
+    gap(a.push, b.push, left, right, 0.06)
+        .max(gap(a.shield, b.push, left, right, 0.01))
+        .max(gap(a.push, b.shield, left, right, 0.01))
+}
+
+/// Ear tips and soft hats do not supply a platform: test the upper solid
+/// body strips directly beneath the jumper's feet.
+pub(super) fn support(target: &Fighter, feet_x: f32) -> Option<f32> {
+    let local = (feet_x - target.x) * target.facing;
+    pose(target)
+        .push
+        .chunks_exact(8)
+        .filter(|b| local >= q(b, 0) - 0.09 && local <= q(b, 1) + 0.09)
+        .map(|b| target.y + q(b, 3))
+        .reduce(f32::max)
 }
 #[derive(Clone, Copy)]
 struct V(f32, f32);
@@ -74,9 +97,7 @@ fn segment(c: &[u8], f: &Fighter) -> (V, V, f32) {
         q(c, 4),
     )
 }
-fn overlap(a: &[u8], fa: &Fighter, b: &[u8], fb: &Fighter) -> bool {
-    let (a1, a2, ar) = segment(a, fa);
-    let (b1, b2, br) = segment(b, fb);
+fn contact((a1, a2, ar): (V, V, f32), (b1, b2, br): (V, V, f32)) -> Option<V> {
     let u = a2.sub(a1);
     let v = b2.sub(b1);
     let w = a1.sub(b1);
@@ -98,29 +119,89 @@ fn overlap(a: &[u8], fa: &Fighter, b: &[u8], fb: &Fighter) -> bool {
     if vv > 1e-8 {
         t = ((uv * s + vw) / vv).clamp(0., 1.);
     }
-    let diff = a1.add(u, s).sub(b1.add(v, t));
-    diff.dot(diff) <= (ar + br) * (ar + br)
+    let a = a1.add(u, s);
+    let towards_b = b1.add(v, t).sub(a);
+    let radius = ar + br;
+    (towards_b.dot(towards_b) <= radius * radius)
+        .then(|| a.add(towards_b, if radius > 0. { ar / radius } else { 0.5 }))
 }
-/// Some(true) is a block; Some(false) is an unguarded hit.
-pub(super) fn strike(a: &Fighter, b: &Fighter, pa: Pose, pb: Pose) -> Option<bool> {
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Strike {
+    pub point: [f32; 2],
+    pub direction: [f32; 2],
+    pub blocked: bool,
+    pub rear: bool,
+}
+
+fn direction(f: &Fighter, index: usize, now: &[u8], point: V) -> [f32; 2] {
+    // The baked hit capsules keep their order within a move. Compare the tip
+    // nearest the contact with the corresponding tip two pose ticks earlier.
+    let mut before = *f;
+    before.frame = f.frame.saturating_sub(2);
+    if let Some(j) = f.flight {
+        before.y = f.jump_height(j.saturating_sub(2));
+    }
+    if let Some(old) = pose(&before).hit.chunks_exact(10).nth(index) {
+        let (p, q, _) = segment(now, f);
+        let (prev_p, prev_q, _) = segment(old, &before);
+        let (dp, dq) = (point.sub(p), point.sub(q));
+        let V(dx, dy) = if dp.dot(dp) < dq.dot(dq) {
+            p.sub(prev_p)
+        } else {
+            q.sub(prev_q)
+        };
+        let len = dx.hypot(dy);
+        if len > 0.02 * super::FIGHTER_SCALE {
+            return [dx / len, dy / len];
+        }
+    }
+    [f.facing, 0.]
+}
+
+pub(super) fn strike(a: &Fighter, b: &Fighter, pa: Pose, pb: Pose) -> Option<Strike> {
     if a.spent || !a.active() {
         return None;
     }
-    let check = |targets: &[u8]| {
-        pa.hit
-            .chunks_exact(10)
-            .any(|x| targets.chunks_exact(10).any(|y| overlap(x, a, y, b)))
-    };
-    if (b.action == Action::Guard
-        || (b.kind == Kind::Link && b.action == Action::Skill && (12..=35).contains(&b.frame)))
-        && check(pb.guard)
-    {
-        Some(true)
-    } else if check(pb.hurt) {
-        Some(false)
-    } else {
+    let rear = (a.x - b.x) * b.facing < -0.035;
+    let check = |targets: &[u8], blocked| {
+        if a.electric_skill() {
+            let [[x0, y0], [x1, y1]] = super::thunderbolt::segment(a);
+            let ray = (V(x0, y0), V(x1, y1), 0.10 * super::FIGHTER_SCALE);
+            let len = (x1 - x0).hypot(y1 - y0);
+            return targets.chunks_exact(10).find_map(|c| {
+                contact(ray, segment(c, b)).map(|p| Strike {
+                    point: [p.0, p.1],
+                    direction: [(x1 - x0) / len, (y1 - y0) / len],
+                    blocked,
+                    rear,
+                })
+            });
+        }
+        for (index, x) in pa.hit.chunks_exact(10).enumerate() {
+            let source = segment(x, a);
+            for y in targets.chunks_exact(10) {
+                if let Some(point) = contact(source, segment(y, b)) {
+                    return Some(Strike {
+                        point: [point.0, point.1],
+                        direction: direction(a, index, x, point),
+                        blocked,
+                        rear,
+                    });
+                }
+            }
+        }
         None
+    };
+    if !rear
+        && (b.action == Action::Guard
+            || (b.kind == Kind::Link && b.action == Action::Skill && (12..=35).contains(&b.frame)))
+    {
+        if let Some(block) = check(pb.guard, true) {
+            return Some(block);
+        }
     }
+    check(pb.hurt, false)
 }
 #[cfg(test)]
 mod tests {
@@ -128,7 +209,7 @@ mod tests {
     #[test]
     fn embedded_bank_covers_all_poses() {
         assert_eq!(&BANK[0..4], b"QDC1");
-        assert_eq!(u32::from_le_bytes(BANK[4..8].try_into().unwrap()), 702);
+        assert_eq!(u32::from_le_bytes(BANK[4..8].try_into().unwrap()), 1404);
         for k in [Kind::Link, Kind::Pikachu] {
             let mut f = Fighter::new(k);
             for a in super::super::ALL_ACTIONS {

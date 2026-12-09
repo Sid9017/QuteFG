@@ -33,6 +33,7 @@ With Rust 1.91+, CMake, a C compiler and libclang installed:
 ```sh
 cargo test --locked
 cargo run --locked --release
+QUTEFG_RENDER=fast cargo run --locked --release -- --demo
 cargo run --locked --release -- --smoke
 cargo run --locked --release -- --capture opening.png 0
 cargo run --locked --release -- --capture combat.png 87
@@ -46,6 +47,10 @@ The 16:9 playfield occupies rows 60–419 of the 640×480 panel, with `#121220` 
 The handheld default keeps the original fighters' 3D pose meshes resident on the GPU. It draws the arena and fighters with vertex colors and projects small pose-specific cast-shadow textures onto the deck; the fighters are not sprites. Desktop builds default to the more expensive quality lighting path. `QUTEFG_RENDER=quality gizlet run io.github.sid9017.qutefg` selects that lighting on the handheld for comparison; it is not the recommended performance setting. `QUTEFG_RENDER=fast` explicitly selects the handheld path on either build.
 
 The [official input reader](https://github.com/gizlet/device-input/tree/v1.2.0) uses `r36s_Gamepad` evdev events, applies `GIZLET_INPUT_CONFIG`/`GIZLET_SWAP_AB`, and also supports desktop keyboard/controllers. D-pad or left stick moves; A light, B heavy, X jump, Y hold guard, L1 kick, R1 skill, Start reset, Select exit. A/B in the air trigger air attacks. Default keys: arrows or A/D move; K/J/I/U map to A/B/X/Y; Q/E are L1/R1 and P/O are Start/Select. Unit tests check logical pad positions, held guard, single-use edges, and taps between simulation ticks.
+
+In `--demo`, the native window loops two exchanges: Pikachu's jump and 90-tick 2D discharge, then a step on the opponent followed by a side switch and a rear hit. Any gameplay input hands control back to the player. `--capture-demo FILE.png TICK` captures the same sequence without changing the standard `--capture` trace.
+
+Press jump again while landing on a grounded opponent's upper body to kick off once per flight. Move toward the other side during that jump to cross over. A neutral fighter turns to face the opponent; a committed attack or held guard retains its direction. A strike from behind bypasses that guard and briefly shows `BACK HIT`. Release and press guard again to guard the new side.
 
 ## Verification and timing
 

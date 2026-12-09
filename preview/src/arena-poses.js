@@ -277,7 +277,7 @@ function beastPose(model, id) {
   };
 }
 
-export function createCombatPose(model, id) {
+export function createCombatPose(model, id, options={}) {
   const sample = id === 'link' || id === 'luffy' ? heroPose(model,id) : beastPose(model,id);
   const motion=model.root.getObjectByName(({link:'Link_Motion',luffy:'Luffy_Motion',pikachu:'PikaMotion',bowser:'BowserMotion'})[id]);
   const human=id==='link'||id==='luffy';
@@ -300,6 +300,20 @@ export function createCombatPose(model, id) {
         else {rear.position.y+=.14;kicking.rotation.x+=(heavy?.48:.14)*extension;}
         motion.rotation.x+=(heavy?.18:.06)*extension;
       } else sample(action, phase);
+      if (options.native && id==='pikachu' && action==='skill') {
+        const tuck=beat(phase,.30,.46,.65,.88);
+        // Forepaws spread and hind paws tuck behind the belly at the apex.
+        for (const [i, side] of ['L','R'].entries()) {
+          const foot=i?kicking:rear, sign=i?1:-1;
+          foot.position.y+=.125*tuck;
+          foot.position.z-=.10*tuck;
+          foot.rotation.x+=.55*tuck;
+          const paw=model.root.getObjectByName('PikaPaw'+side);
+          paw.rotation.x-=.38*tuck;
+          paw.rotation.z+=sign*.19*tuck;
+        }
+        model.root.getObjectByName('PikaHead').rotation.x+=.10*tuck;
+      }
       motion.position.y+=lift??0;
     }
     model.poseCap?.(action,phase);

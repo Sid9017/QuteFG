@@ -83,6 +83,56 @@ fn demo_tick(duel: &mut Duel, controls: &mut Controls, tick: u32) {
     duel.tick(controls.tick_command());
 }
 
+// The local visual preview repeats two representative exchanges using the
+// same inputs, contact tests and state transitions as a live duel.
+fn showcase_tick(duel: &mut Duel, tick: u32) {
+    use crate::game::Action;
+    let n = tick % 420;
+    let quiet = Command::default();
+    if n == 0 || n == 192 {
+        *duel = Duel::new();
+        duel.fighters[0].x = -0.9;
+        duel.fighters[1].x = if n == 0 { 1.0 } else { 0. };
+    }
+    if n < 192 {
+        duel.tick_with(
+            quiet,
+            Some(Command {
+                skill: n == 24,
+                ..quiet
+            }),
+        );
+    } else {
+        let t = n - 192;
+        let [link, pika] = duel.fighters;
+        let gap = link.x - pika.x;
+        let axis = if link.can_rejump()
+            || ((link.is_rejumping() || gap > 0.) && gap < 0.72)
+            || gap < -0.07
+        {
+            1.
+        } else {
+            0.
+        };
+        let attack = gap > 0.
+            && link.y == 0.
+            && link.facing < 0.
+            && matches!(link.action, Action::Idle | Action::Walk);
+        duel.tick_with(
+            Command {
+                jump: t == 12 || link.can_rejump(),
+                axis: if t < 12 { 0. } else { axis },
+                heavy: attack && (t % 18 == 0),
+                ..quiet
+            },
+            Some(Command {
+                guard: true,
+                ..quiet
+            }),
+        );
+    }
+}
+
 pub fn smoke() {
     let mut duel = Duel::new();
     let mut controls = Controls::default();
@@ -252,14 +302,18 @@ impl Playfield {
     }
 }
 
-fn capture_frame(path: &Path, ticks: u32, show: bool) -> Result<(), String> {
+fn capture_frame(path: &Path, ticks: u32, show: bool, showcase: bool) -> Result<(), String> {
     let mut renderer = Renderer::new()?;
     let scene = Playfield::new()?;
     let panel = Canvas::new(W, PANEL_H)?;
     let mut duel = Duel::new();
     let mut controls = Controls::default();
     for i in 0..ticks {
-        demo_tick(&mut duel, &mut controls, i);
+        if showcase {
+            showcase_tick(&mut duel, i);
+        } else {
+            demo_tick(&mut duel, &mut controls, i);
+        }
     }
     if show {
         unsafe {
@@ -407,11 +461,15 @@ fn report(label: &str, times: &mut [f64]) {
     );
 }
 
-pub fn play(capture: Option<(PathBuf, u32)>, screen_benchmark: Option<u32>) -> Result<(), String> {
+pub fn play(
+    capture: Option<(PathBuf, u32)>,
+    screen_benchmark: Option<u32>,
+    mut autoplay: bool,
+) -> Result<(), String> {
     #[cfg(all(feature = "gizlet-os", target_os = "linux"))]
     if let Some((path, ticks)) = &capture {
         let _context = headless::Context::new()?;
-        return capture_frame(path, *ticks, false);
+        return capture_frame(path, *ticks, false, autoplay);
     }
     unsafe {
         #[cfg(not(feature = "gizlet-os"))]
@@ -429,7 +487,7 @@ pub fn play(capture: Option<(PathBuf, u32)>, screen_benchmark: Option<u32>) -> R
     }
     let _window = Window;
     if let Some((path, ticks)) = capture {
-        return capture_frame(&path, ticks, true);
+        return capture_frame(&path, ticks, true, autoplay);
     }
     let canvas = Playfield::new()?;
     let mut renderer = Renderer::new()?;
@@ -470,8 +528,17 @@ pub fn play(capture: Option<(PathBuf, u32)>, screen_benchmark: Option<u32>) -> R
             controls.pending.fill(false);
             debt = 0.;
         }
+        if autoplay
+            && (controls.axis.abs() > 0.02
+                || controls.held.iter().chain(&controls.pending).any(|&v| v))
+        {
+            autoplay = false;
+        }
         while debt >= STEP {
-            if screen_benchmark.is_some() {
+            if autoplay {
+                showcase_tick(&mut duel, demo_frame);
+                demo_frame += 1;
+            } else if screen_benchmark.is_some() {
                 demo_tick(&mut duel, &mut replay, demo_frame);
                 demo_frame += 1;
             } else {
@@ -522,6 +589,30 @@ mod tests {
             mapped: InputConfig::default().resolve(&raw),
             ..Frame::default()
         }
+    }
+
+    #[test]
+    fn native_showcase_exercises_lightning_rejump_and_a_rear_hit() {
+        let mut duel = Duel::new();
+        let mut events = [None; 4];
+        for n in 0..420 {
+            showcase_tick(&mut duel, n);
+            for (slot, seen) in events.iter_mut().zip([
+                duel.fighters[1].discharging(),
+                duel.fighters[0].is_rejumping(),
+                duel.fighters[0].x > duel.fighters[1].x,
+                duel.contacts[0].is_some_and(|c| c.rear && !c.blocked),
+            ]) {
+                if seen {
+                    slot.get_or_insert(n + 1);
+                }
+            }
+        }
+        assert!(
+            events.iter().all(Option::is_some),
+            "bolt / bounce / side swap / rear hit: {events:?}"
+        );
+        println!("showcase capture ticks (bolt / bounce / side swap / rear hit): {events:?}");
     }
 
     #[test]

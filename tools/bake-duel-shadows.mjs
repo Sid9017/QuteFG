@@ -11,7 +11,7 @@ function png(path,pixels,w,h){
   const chunk=(type,data)=>{const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length);b.write(type,4);data.copy(b,8);b.writeUInt32BE(crc32(b.subarray(4,-4)),b.length-4);return b};
   writeFileSync(path,Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(scan,{level:9})),chunk('IEND',Buffer.alloc(0))]));
 }
-for(const [id,facing] of [['link',1],['pikachu',-1]]){
+for(const [id,facing,tag] of [['link',1,''],['pikachu',-1,''],['link',-1,'-reversed'],['pikachu',1,'-reversed']]){
   const b=readFileSync(new URL(id+'.qfm',dest));let o=4;
   const u8=()=>b[o++],u16=()=>(o+=2,b.readUInt16LE(o-2)),q=()=>(o+=2,b.readInt16LE(o-2)/4096);
   if(b.toString('ascii',0,4)!=='QFM2')throw Error('expected QFM2');
@@ -42,5 +42,5 @@ for(const [id,facing] of [['link',1],['pikachu',-1]]){
     const ox=key%COLS*W,oy=Math.floor(key/COLS)*H;
     for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(2*y)*SW+2*x;atlas[(oy+y)*width+ox+x]=Math.round(255*.25*(mask[i]+mask[i+1]+mask[i+SW]+mask[i+SW+1]));}
   });
-  png(new URL(id+'-shadows.png',dest),atlas,width,height);console.log(`${id}: ${frames.length} poses, ${width}x${height} grayscale coverage`);
+  png(new URL(id+tag+'-shadows.png',dest),atlas,width,height);console.log(`${id+tag}: ${frames.length} poses, ${width}x${height} grayscale coverage`);
 }
